@@ -602,3 +602,108 @@ describe('@ostro/pagination', () => {
         });
     });
 });
+
+describe('LengthAwarePaginator boundary pages (#23)', () => {
+    test('total = 0 gives one empty page and nothing to show', () => {
+        const lap = new LengthAwarePaginator([], 0, 10, 1, { $path: '/items' });
+
+        expect(lap.total()).toBe(0);
+        expect(lap.lastPage()).toBe(1);
+        expect(lap.currentPage()).toBe(1);
+        expect(lap.hasMorePages()).toBe(false);
+        expect(lap.firstItem()).toBeNull();
+        expect(lap.lastItem()).toBeNull();
+
+        const json = lap.toJson();
+        expect(json.total).toBe(0);
+        expect(json.last_page).toBe(1);
+        expect(json.data).toEqual([]);
+        expect(json.from).toBeNull();
+        expect(json.to).toBeNull();
+        // One page, and it is the active one; Previous and Next carry no link.
+        expect(json.links).toEqual([
+            { label: 'Previous', active: false },
+            { url: '/items?page=1', label: '1', active: true },
+            { label: 'Next', active: false },
+        ]);
+    });
+
+    test('a page past the last one stays as asked and has no next page', () => {
+        const lap = new LengthAwarePaginator(['a', 'b'], 50, 10, 99);
+
+        expect(lap.currentPage()).toBe(99);
+        expect(lap.lastPage()).toBe(5);
+        expect(lap.hasMorePages()).toBe(false);
+        expect(lap.nextPage()).toBeUndefined();
+        expect(lap.nextPageUrl()).toBeUndefined();
+        expect(lap.previousPageUrl()).toBe('/?page=98');
+        // The counts follow the page number, as in Laravel: the page is not clamped here.
+        expect(lap.firstItem()).toBe(981);
+        expect(lap.lastItem()).toBe(982);
+    });
+
+    test('a page below one, or not a number at all, becomes the first page', () => {
+        for (const page of [0, -3, 'abc', null, undefined]) {
+            expect(new LengthAwarePaginator(['a'], 100, 10, page).currentPage()).toBe(1);
+        }
+        expect(new LengthAwarePaginator(['a'], 100, 10, '2').currentPage()).toBe(2);
+    });
+
+    test('a custom page name is used in every link', () => {
+        const lap = new LengthAwarePaginator([1], 100, 10, 1, {
+            $pageName: 'p',
+            $path: 'https://example.test/items',
+        });
+
+        expect(lap.url(2)).toBe('https://example.test/items?p=2');
+        expect(lap.getUrlRange(1, 2)).toEqual({
+            1: 'https://example.test/items?p=1',
+            2: 'https://example.test/items?p=2',
+        });
+        expect(lap.toJson().next_page_url).toBe('https://example.test/items?p=2');
+    });
+
+    test('the query of the request is kept in every generated link', () => {
+        const lap = new LengthAwarePaginator(['a'], 30, 10, 2, { $path: '/items' })
+            .appends('sort', 'name');
+        const links = lap.linkCollection().toArray();
+
+        for (const link of links) expect(link.url).toContain('sort=name');
+        expect(links[0].url).toBe('/items?page=1&sort=name');
+        expect(links[links.length - 1].url).toBe('/items?page=3&sort=name');
+        expect(lap.toJson().prev_page_url).toBe('/items?page=1&sort=name');
+    });
+
+    test('the page parameter is not added a second time', () => {
+        const lap = new LengthAwarePaginator([1], 100, 10, 1, { $path: '/items' })
+            .appends('page', 7);
+
+        expect(lap.url(2)).toBe('/items?page=2');
+    });
+
+    test('a path that already has a query, and a fragment, keep their place', () => {
+        const withQuery = new LengthAwarePaginator([1], 20, 10, 1, { $path: '/items?tab=all' });
+        expect(withQuery.url(2)).toBe('/items?tab=all&page=2');
+
+        const withFragment = new LengthAwarePaginator([1], 20, 10, 1, { $path: '/items' })
+            .fragment('list');
+        expect(withFragment.url(2)).toBe('/items?page=2#list');
+    });
+
+    test('the JSON of a middle page names where it starts and ends', () => {
+        const json = new LengthAwarePaginator(['a', 'b', 'c', 'd', 'e'], 23, 5, 3, { $path: '/items' })
+            .toJson();
+
+        expect(json['current_page']).toBe(3);
+        expect(json['per_page']).toBe(5);
+        expect(json['total']).toBe(23);
+        expect(json['last_page']).toBe(5);
+        expect(json['from']).toBe(11);
+        expect(json['to']).toBe(15);
+        expect(json['path']).toBe('/items');
+        expect(json['first_page_url']).toBe('/items?page=1');
+        expect(json['last_page_url']).toBe('/items?page=5');
+        expect(json['prev_page_url']).toBe('/items?page=2');
+        expect(json['next_page_url']).toBe('/items?page=4');
+    });
+});
